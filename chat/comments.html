@@ -260,6 +260,12 @@ footer { background: #092a35; color: #d6e5e6; }
           const res = await MemberAccess.fetch(API + '/api/chat/me');
           if (res.status === 401) return MemberAccess.logout();
           me = await res.json();
+          if (!res.ok) {                              // show the server's message instead of guessing
+            waitBox.hidden = false;
+            document.getElementById('chat-wait-title').textContent = 'The chat is not available right now';
+            document.getElementById('chat-wait-text').textContent = (typeof me.detail === 'string' && me.detail) || ('Server error ' + res.status + '. Please try again later.');
+            return;
+          }
         } catch (e) {
           waitBox.hidden = false;
           document.getElementById('chat-wait-title').textContent = 'The chat is waking up';
