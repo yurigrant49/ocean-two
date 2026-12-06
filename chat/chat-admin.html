@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Community Chat – resident approvals</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 900px; margin: 30px auto; padding: 0 16px; color: #1f2933; }
+  h1 { font-size: 1.4rem; }
+  .bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; }
+  input, select, button { font: inherit; padding: 6px 10px; border: 1px solid #cbd2d9; border-radius: 8px; }
+  button { cursor: pointer; background: #f5f7fa; }
+  button.ok { background: #1d6b3a; color: #fff; border-color: #1d6b3a; }
+  button.no { background: #8a2a2a; color: #fff; border-color: #8a2a2a; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px; border-bottom: 1px solid #e4e7eb; vertical-align: top; }
+  .tag { padding: 2px 8px; border-radius: 10px; font-size: 12px; }
+  .approved { background: #e3f6ea; color: #1d6b3a; } .blocked { background: #f3dede; color: #8a2a2a; } .pending { background: #fdf1d6; color: #7a5a10; }
+  #msg { color: #b42318; }
+</style>
+</head>
+<body>
+<h1>Community Chat – resident approvals</h1>
+<p>Check the name and unit against the owners/residents list, then approve or block.</p>
+<div class="bar">
+  <input id="token" type="password" placeholder="Admin token" autocomplete="off">
+  <select id="filter">
+    <option value="pending">Waiting for approval</option>
+    <option value="">Everyone</option>
+    <option value="approved">Approved</option>
+    <option value="blocked">Blocked</option>
+  </select>
+  <button id="load" type="button">Show</button>
+  <span id="msg" role="status"></span>
+</div>
+<div id="list"></div>
+
+<script>
+const API = 'https://rdm-comments-api.onrender.com';   // same address as in comments.html
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+$('token').value = sessionStorage.getItem('chat_admin') || '';
+
+async function call(path, opts = {}) {
+  const token = $('token').value.trim();
+  sessionStorage.setItem('chat_admin', token);
+  const res = await fetch(API + path, { ...opts, headers: { 'Content-Type': 'application/json', 'X-Admin-Token': token } });
+  if (res.status === 401) throw new Error('Wrong admin token.');
+  if (!res.ok) throw new Error('Request failed (' + res.status + ').');
+  return res.json();
+}
+
+async function load() {
+  $('msg').textContent = 'Loading… (the server may take up to a minute to wake up)';
+  try {
+    const f = $('filter').value;
+    const rows = await call('/api/chat/admin/members' + (f ? '?status=' + f : ''));
+    $('msg').textContent = '';
+    $('list').innerHTML = rows.length ? `<table><thead><tr><th>Name</th><th>Unit</th><th>Registered</th><th>Status</th><th></th></tr></thead><tbody>${
+      rows.map(m => `<tr><td><b>${esc(m.full_name)}</b></td><td>${esc(m.unit_number)}</td>
+        <td>${esc(new Date(m.created_at).toLocaleDateString())}</td>
+        <td><span class="tag ${esc(m.status)}">${esc(m.status)}</span></td>
+        <td>${m.status !== 'approved' ? `<button class="ok" data-id="${esc(m.member_id)}" data-s="approved">Approve</button>` : ''}
+            ${m.status !== 'blocked' ? `<button class="no" data-id="${esc(m.member_id)}" data-s="blocked">Block</button>` : ''}</td></tr>`).join('')
+    }</tbody></table>` : '<p>Nobody in this list.</p>';
+  } catch (e) { $('msg').textContent = e.message; }
+}
+
+$('load').addEventListener('click', load);
+$('filter').addEventListener('change', load);
+$('list').addEventListener('click', async e => {
+  const b = e.target.closest('button[data-id]'); if (!b) return;
+  b.disabled = true;
+  try { await call('/api/chat/admin/members/' + encodeURIComponent(b.dataset.id), { method: 'POST', body: JSON.stringify({ status: b.dataset.s }) }); load(); }
+  catch (err) { $('msg').textContent = err.message; b.disabled = false; }
+});
+if ($('token').value) load();
+</script>
+</body>
+</html>

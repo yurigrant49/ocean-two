@@ -152,6 +152,14 @@ footer { background: #092a35; color: #d6e5e6; }
   .footer-top { flex-direction: column; }
   .footer-inner { padding-inline: 18px; }
 }
+
+/* Community Chat log-in panel */
+.chat-gate{max-width:520px;margin:24px auto;background:#fff;border:1px solid #d9e2ec;border-radius:14px;padding:24px;text-align:center;box-shadow:0 6px 24px rgba(0,40,80,.08)}
+.chat-gate h2{margin:0 0 8px;font-size:1.3rem}
+.chat-gate p{color:#52606d;margin:0 0 16px}
+.gate-btn{font:inherit;font-weight:600;padding:10px 18px;margin:4px;border-radius:8px;border:1px solid #0b5e7e;background:#0b5e7e;color:#fff;cursor:pointer}
+.gate-btn.gate-alt{background:#fff;color:#0b5e7e}
+.cw-logout{margin-left:6px;font:inherit;font-size:12px;background:none;border:0;color:#0b5e7e;text-decoration:underline;cursor:pointer}
 </style>
 
   <style>
@@ -196,21 +204,86 @@ footer { background: #092a35; color: #d6e5e6; }
   <main>
     <p class="lead">Share your questions and feedback. Comments over 2,000 characters get a suggested shorter version, insulting language is not posted, and you can attach pictures, PDF or Word files (up to 4 files, 5 MB each).</p>
     <p class="lead">Please be patient; the initial loading of comments may take up to 60 seconds. </p>
-    <section id="comments" aria-label="Comments"></section>
+    <!-- Shown to visitors who are not logged in (Member Access hides it after login) -->
+    <section class="chat-gate" data-guests-only aria-label="Log in to the Community Chat">
+      <h2>The Community Chat is for Ocean Two residents</h2>
+      <p>Log in with your resident account — the same one used on the Directors page — or create one.
+         New accounts are checked by the board before they can see the chat.</p>
+      <button class="gate-btn" type="button" data-ma-open="login">Log in</button>
+      <button class="gate-btn gate-alt" type="button" data-ma-open="register">Create an account</button>
+    </section>
+    <!-- Shown to logged-in residents who are not approved yet (or blocked) -->
+    <section id="chat-wait" class="chat-gate" hidden>
+      <h2 id="chat-wait-title">Thank you for registering</h2>
+      <p id="chat-wait-text">Your account is waiting for approval by the board. Please check back later.</p>
+      <button class="gate-btn gate-alt" type="button" data-ma-logout>Log out</button>
+    </section>
+    <section id="comments" aria-label="Comments" hidden></section>
   </main>
 
   <script>
     // Address of the Render web service, with no trailing slash.
     window.COMMENTS_API_BASE = 'https://rdm-comments-api.onrender.com';
   </script>
+  <!-- Resident login (same Member Access service as the Directors page) -->
+  <script src="https://member-access.onrender.com/access.js"
+          data-title="Ocean Two Residents"
+          data-no-button></script>
   <!-- Relative path: the JS sits next to this page in /chat/ -->
-  <script src="./comment-widget.js?v=4"></script>
+  <script src="./comment-widget.js?v=5"></script>
   <script>
-    CommentWidget.mount(document.getElementById('comments'), {
-      api: CommentWidget.restApi(window.COMMENTS_API_BASE, location.pathname),  // each page keeps its own comments
-      limit: 2000,
-      summarize: summarizeComment
-    });
+    (function () {
+      const API = window.COMMENTS_API_BASE;
+      const chatBox = document.getElementById('comments');
+      const waitBox = document.getElementById('chat-wait');
+      let mounted = false;
+
+      function showWait(code) {
+        chatBox.hidden = true;
+        waitBox.hidden = false;
+        if (code === 'blocked') {
+          document.getElementById('chat-wait-title').textContent = 'Chat access is blocked';
+          document.getElementById('chat-wait-text').textContent = 'Please contact the board if you think this is a mistake.';
+        }
+      }
+
+      // Called when the comments server refuses the token (logged out, not approved, blocked).
+      function onAuthError(status, code) {
+        if (status === 401) MemberAccess.logout();
+        else showWait(code);
+      }
+
+      async function start() {
+        if (!MemberAccess.user) return;              // guests see the log-in panel instead
+        let me;
+        try {
+          const res = await MemberAccess.fetch(API + '/api/chat/me');
+          if (res.status === 401) return MemberAccess.logout();
+          me = await res.json();
+        } catch (e) {
+          waitBox.hidden = false;
+          document.getElementById('chat-wait-title').textContent = 'The chat is waking up';
+          document.getElementById('chat-wait-text').textContent = 'Please reload the page in a minute.';
+          return;
+        }
+        if (me.status !== 'approved') return showWait(me.status);
+        waitBox.hidden = true;
+        chatBox.hidden = false;
+        if (mounted) return;
+        mounted = true;
+        CommentWidget.mount(chatBox, {
+          api: CommentWidget.restApi(API, location.pathname, MemberAccess.token, onAuthError),  // each page keeps its own comments
+          limit: 2000,
+          summarize: summarizeComment,
+          userName: me.full_name,
+          onLogout: () => MemberAccess.logout()
+        });
+      }
+
+      MemberAccess.ready.then(start);
+      document.addEventListener('memberaccess:login', start);
+      document.addEventListener('memberaccess:logout', () => location.reload());
+    })();
   </script>
 
 

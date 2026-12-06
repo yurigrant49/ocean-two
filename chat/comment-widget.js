@@ -1,6 +1,6 @@
 /* Comment widget wired to the Python comment API.
  *
- *   const api = CommentWidget.restApi('https://comments-api.onrender.com', 'page-identifier');
+ *   const api = CommentWidget.restApi('https://comments-api.onrender.com', 'page-identifier', MemberAccess.token, onAuthError);
  *   CommentWidget.mount(document.getElementById('comments'), { api, limit: 500, summarize: summarizeComment });
  *
  * Visitors can attach up to 4 files per comment: pictures (JPG, PNG, GIF, WebP), PDF and Word (.docx).
@@ -65,11 +65,14 @@ const CommentWidget = (() => {
   }
 
   /* ----- REST client for the Python backend ----- */
-  function restApi(base, pageId) {
+  function restApi(base, pageId, getToken, onAuthError) {
+    // getToken: returns the Member Access login token; it is sent as "Authorization: Bearer ...".
+    // onAuthError(status, code): called when the server answers 401 (logged out) or 403 (not approved / blocked).
+    const auth = () => { const t = getToken ? getToken() : ''; return t ? { Authorization: 'Bearer ' + t } : {}; };
     async function call(method, path, body) {
       const res = await fetch(base + path, {
         method,
-        headers: { 'Content-Type': 'application/json', 'X-Client-Id': cwClientId() },
+        headers: { 'Content-Type': 'application/json', 'X-Client-Id': cwClientId(), ...auth() },
         body: body ? JSON.stringify(body) : undefined
       });
       if (!res.ok) {
@@ -77,6 +80,7 @@ const CommentWidget = (() => {
         try { detail = (await res.json()).detail; } catch (e) {}
         const err = new Error(typeof detail === 'string' && detail ? detail : (detail && detail.message) || 'Request failed (' + res.status + ').');
         if (detail && detail.code) err.code = detail.code;   // 'insulting' when the server refuses the wording
+        if ((res.status === 401 || res.status === 403) && onAuthError && err.code !== 'insulting') onAuthError(res.status, err.code);
         throw err;
       }
       return res.status === 204 ? null : res.json();
@@ -84,7 +88,7 @@ const CommentWidget = (() => {
     async function upload(file) {
       const form = new FormData(); form.append('file', file, file.name);
       let res;
-      try { res = await fetch(base + '/api/attachments', { method: 'POST', headers: { 'X-Client-Id': cwClientId() }, body: form }); }
+      try { res = await fetch(base + '/api/attachments', { method: 'POST', headers: { 'X-Client-Id': cwClientId(), ...auth() }, body: form }); }
       catch (e) { throw new Error('Upload failed. Check your connection and try again.'); }
       if (!res.ok) {
         let detail = '';
@@ -387,6 +391,10 @@ const CommentWidget = (() => {
     sel.addEventListener('change', () => { state.sort = sel.value; render(); });
     const nameWrap = el('label', 'cw-name', 'Posting as '); const nameInput = el('input'); nameInput.id = 'cw-name'; nameInput.type = 'text';
     nameInput.maxLength = 40; nameInput.placeholder = 'Your name'; nameInput.value = savedName; nameInput.autocomplete = 'nickname'; nameWrap.append(nameInput);
+    if (opts.userName) {   // logged-in resident: the name comes from the Member Access account
+      nameInput.value = opts.userName; nameInput.readOnly = true; nameInput.title = 'The name on your resident account';
+      if (opts.onLogout) { const out = el('button', 'cw-logout', 'Log out'); out.type = 'button'; out.addEventListener('click', opts.onLogout); nameWrap.append(out); }
+    }
     head.append(count, sortWrap, nameWrap);
     const top = composer({ key: 'new', placeholder: 'Add a comment…', label: 'Comment', attach: true,
       onSubmit: async (v, ids) => { const made = await api.create(v, null, requireName(), ids); state.comments.push(made); state.sort = sel.value = 'new'; render(); } });
